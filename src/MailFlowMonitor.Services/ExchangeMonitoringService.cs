@@ -3,18 +3,18 @@ namespace MailFlowMonitor.Services;
 using MailFlowMonitor.Core.Exceptions;
 using MailFlowMonitor.Core.Interfaces;
 using MailFlowMonitor.Core.Models;
-using Microsoft.Exchange.WebServices.Data;
 using Microsoft.Extensions.Logging;
+using MailKit.Net.Imap;
+using MailKit.Search;
 using System.Collections.Concurrent;
-using System.Net;
 
 public class ExchangeMonitoringService : IExchangeMonitoringService
 {
     private readonly ApplicationSettings _settings;
     private readonly ILogger<ExchangeMonitoringService> _logger;
-    private ExchangeService? _service;
-    private DateTime _serviceLastCreated = DateTime.MinValue;
-    private readonly TimeSpan _serviceBindingTTL = TimeSpan.FromHours(1);
+    private ImapClient? _imapClient;
+    private DateTime _clientLastCreated = DateTime.MinValue;
+    private readonly TimeSpan _clientBindingTTL = TimeSpan.FromHours(1);
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly ConcurrentDictionary<string, (DateTime expiry, EmailReceiveResult result)> _resultCache = new();
     private readonly TimeSpan _cacheNegativeTTL = TimeSpan.FromMinutes(5);
@@ -41,8 +41,8 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
 
         try
         {
-            var service = await GetOrCreateExchangeServiceAsync(cancellationToken);
-            var result = await SearchForEmailAsync(service, messageId, sentTime, cancellationToken);
+            var client = await GetOrCreateImapClientAsync(cancellationToken);
+            var result = await SearchForEmailAsync(client, messageId, sentTime, cancellationToken);
             var ttl = result.Status == "received" ? _cachePositiveTTL : _cacheNegativeTTL;
             _resultCache[cacheKey] = (DateTime.UtcNow.Add(ttl), result);
             return result;
@@ -67,24 +67,32 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
     {
         try
         {
-            var service = await GetOrCreateExchangeServiceAsync(cancellationToken);
-            var items = new List<EmailItem>();
-            var folder = Folder.Bind(service, WellKnownFolderName.Inbox);
-            var searchFilter = new SearchFilter.IsGreaterThan(
-                ItemSchema.DateTimeCreated,
-                DateTime.UtcNow.AddHours(-hoursBack));
-            var itemView = new ItemView(maxResults);
-            var findResults = folder.FindItems(searchFilter, itemView);
+            var client = await GetOrCreateImapClientAsync(cancellationToken);
 
-            foreach (var item in findResults.OfType<EmailMessage>())
+            var inbox = client.Inbox;
+            await inbox.OpenAsync(MailKit.FolderAccess.ReadOnly, cancellationToken);
+
+            var searchDate = DateTime.UtcNow.AddHours(-hoursBack);
+            var uids = await inbox.SearchAsync(SearchQuery.SentSince(searchDate), cancellationToken);
+
+            var items = new List<EmailItem>();
+            foreach (var uid in uids.Skip(Math.Max(0, uids.Count - maxResults)))
             {
-                items.Add(new EmailItem
+                try
                 {
-                    MessageId = item.Id.ToString(),
-                    SentTime = item.DateTimeSent,
-                    ReceivedTime = item.DateTimeReceived,
-                    Status = "received"
-                });
+                    var msg = await inbox.GetMessageAsync(uid, cancellationToken);
+                    items.Add(new EmailItem
+                    {
+                        MessageId = uid.ToString(),
+                        SentTime = msg.Date.UtcDateTime,
+                        ReceivedTime = msg.Date.UtcDateTime,
+                        Status = "received"
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, $"Failed to fetch message with UID {uid}");
+                }
             }
 
             _logger.LogInformation($"Found {items.Count} recent emails in past {hoursBack} hours");
@@ -101,8 +109,13 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
     {
         try
         {
-            var service = await GetOrCreateExchangeServiceAsync(cancellationToken);
-            Folder.Bind(service, WellKnownFolderName.Inbox);
+            var client = await GetOrCreateImapClientAsync(cancellationToken);
+            if (!client.IsConnected)
+            {
+                _logger.LogWarning("IMAP client is not connected");
+                return false;
+            }
+
             _logger.LogInformation("Exchange connectivity test successful");
             return true;
         }
@@ -119,13 +132,13 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
         _logger.LogInformation("Cache cleared");
     }
 
-    private async Task<ExchangeService> GetOrCreateExchangeServiceAsync(CancellationToken cancellationToken)
+    private async Task<ImapClient> GetOrCreateImapClientAsync(CancellationToken cancellationToken)
     {
         _lock.EnterReadLock();
         try
         {
-            if (_service != null && DateTime.UtcNow - _serviceLastCreated < _serviceBindingTTL)
-                return _service;
+            if (_imapClient != null && _imapClient.IsConnected && DateTime.UtcNow - _clientLastCreated < _clientBindingTTL)
+                return _imapClient;
         }
         finally
         {
@@ -135,29 +148,26 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
         _lock.EnterWriteLock();
         try
         {
-            if (_service != null && DateTime.UtcNow - _serviceLastCreated < _serviceBindingTTL)
-                return _service;
+            if (_imapClient != null && _imapClient.IsConnected && DateTime.UtcNow - _clientLastCreated < _clientBindingTTL)
+                return _imapClient;
 
-            var exchangeVersion = Enum.Parse<ExchangeVersion>(_settings.Exchange.ExchangeVersion, true);
-            _service = new ExchangeService(exchangeVersion)
-            {
-                Url = new Uri(_settings.Exchange.ServerUrl),
-                Credentials = new WebCredentials(_settings.Exchange.Username, _settings.Exchange.Password),
-                Timeout = _settings.Exchange.TimeoutSeconds * 1000
-            };
+            _imapClient = new ImapClient();
 
-            if (!_settings.Exchange.VerifyCertificate)
-            {
-                ServicePointManager.ServerCertificateValidationCallback += (sender, certificate, chain, sslPolicyErrors) => true;
-            }
+            // Parse Exchange server URL to get host and port
+            var uri = new Uri(_settings.Exchange.ServerUrl);
+            var host = uri.Host;
+            var port = uri.Port > 0 ? uri.Port : 993; // Default IMAP SSL port
 
-            _serviceLastCreated = DateTime.UtcNow;
-            _logger.LogInformation("Created new ExchangeService connection");
-            return _service;
+            await _imapClient.ConnectAsync(host, port, MailKit.Security.SecureSocketOptions.SslOnConnect, cancellationToken);
+            await _imapClient.AuthenticateAsync(_settings.Exchange.Username, _settings.Exchange.Password, cancellationToken);
+
+            _clientLastCreated = DateTime.UtcNow;
+            _logger.LogInformation("Created new IMAP client connection");
+            return _imapClient;
         }
         catch (Exception ex)
         {
-            throw new ExchangeException("Failed to create Exchange service", ex);
+            throw new ExchangeException("Failed to create IMAP connection", ex);
         }
         finally
         {
@@ -166,22 +176,21 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
     }
 
     private async Task<EmailReceiveResult> SearchForEmailAsync(
-        ExchangeService service,
+        ImapClient client,
         string messageId,
         DateTime sentTime,
         CancellationToken cancellationToken)
     {
-        var folder = Folder.Bind(service, WellKnownFolderName.Inbox);
-        var searchStart = sentTime.AddMinutes(-5);
-        var searchFilter = new SearchFilter.SearchFilterCollection(LogicalOperator.And)
-        {
-            new SearchFilter.IsGreaterThanOrEqualTo(ItemSchema.DateTimeCreated, searchStart),
-            new SearchFilter.ContainsSubstring(ItemSchema.Subject, messageId.Split('-').Last())
-        };
-        var itemView = new ItemView(10);
-        var findResults = folder.FindItems(searchFilter, itemView);
+        var inbox = client.Inbox;
+        await inbox.OpenAsync(MailKit.FolderAccess.ReadOnly, cancellationToken);
 
-        if (!findResults.Any())
+        var searchStart = sentTime.AddMinutes(-5);
+        var searchQuery = MailKit.Search.SearchQuery.SentSince(searchStart)
+            .And(MailKit.Search.SearchQuery.SubjectContains(messageId.Split('-').Last()));
+
+        var uids = await inbox.SearchAsync(searchQuery, cancellationToken);
+
+        if (uids.Count == 0)
         {
             return new EmailReceiveResult
             {
@@ -191,8 +200,10 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
             };
         }
 
-        var emailMessage = findResults.FirstOrDefault() as EmailMessage;
-        if (emailMessage == null)
+        var uid = uids[0];
+        var message = await inbox.GetMessageAsync(uid, cancellationToken);
+
+        if (message == null)
         {
             return new EmailReceiveResult
             {
@@ -202,19 +213,19 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
             };
         }
 
-        var receivedTime = emailMessage.DateTimeReceived;
+        var receivedTime = message.Date.UtcDateTime;
         var latency = (long)(receivedTime - sentTime).TotalMilliseconds;
 
         return new EmailReceiveResult
         {
             MessageId = messageId,
             Timestamp = receivedTime,
-            Sender = emailMessage.From?.Address ?? "unknown",
+            Sender = message.From?.ToString() ?? "unknown",
             Recipient = _settings.Exchange.MailboxEmail,
-            Subject = emailMessage.Subject ?? "No Subject",
+            Subject = message.Subject ?? "No Subject",
             Status = "received",
             LatencyMs = latency,
-            ExchangeItemId = emailMessage.Id.ToString()
+            ExchangeItemId = uid.ToString()
         };
     }
 }
