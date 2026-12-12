@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  mailflowmonitor:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: mailflowmonitor-prod
+    ports:
+      - "5000:5000"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      LOGGING_LEVEL: Information
+    networks:
+      - mailflow
+    restart: unless-stopped
+
+networks:
+  mailflow:
+    driver: bridge

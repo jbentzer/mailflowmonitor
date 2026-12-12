@@ -1,0 +1,164 @@
+namespace MailFlowMonitor.Services;
+
+using MailFlowMonitor.Core.Interfaces;
+using MailFlowMonitor.Core.Models;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+public class MonitoringBackgroundService : BackgroundService, IMonitoringService
+{
+    private readonly ApplicationSettings _settings;
+    private readonly IEmailSenderService _emailSender;
+    private readonly IExchangeMonitoringService _exchangeMonitor;
+    private readonly IStateManager _stateManager;
+    private readonly ILogger<MonitoringBackgroundService> _logger;
+    private CancellationTokenSource? _monitoringCts;
+    private bool _isRunning;
+    private bool _isPaused;
+
+    public MonitoringBackgroundService(
+        ApplicationSettings settings,
+        IEmailSenderService emailSender,
+        IExchangeMonitoringService exchangeMonitor,
+        IStateManager stateManager,
+        ILogger<MonitoringBackgroundService> logger)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _emailSender = emailSender ?? throw new ArgumentNullException(nameof(emailSender));
+        _exchangeMonitor = exchangeMonitor ?? throw new ArgumentNullException(nameof(exchangeMonitor));
+        _stateManager = stateManager ?? throw new ArgumentNullException(nameof(stateManager));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public bool IsRunning => _isRunning;
+    public bool IsPaused => _isPaused;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (_settings.Monitoring.AutoStart)
+        {
+            await StartAsync(stoppingToken);
+        }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await Task.Delay(1000, stoppingToken);
+        }
+    }
+
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        if (_isRunning)
+        {
+            _logger.LogWarning("Monitoring is already running");
+            return;
+        }
+
+        _isRunning = true;
+        _isPaused = false;
+        _monitoringCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _stateManager.SetStatus(MonitoringStatus.Monitoring);
+
+        _logger.LogInformation("Starting monitoring service");
+
+        _ = Task.Run(() => MonitoringLoop(_monitoringCts.Token), _monitoringCts.Token);
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_isRunning)
+        {
+            _logger.LogWarning("Monitoring is not running");
+            return;
+        }
+
+        _isRunning = false;
+        _monitoringCts?.Cancel();
+        _stateManager.SetStatus(MonitoringStatus.Stopped);
+
+        _logger.LogInformation("Stopping monitoring service");
+        await Task.Delay(500, cancellationToken);
+    }
+
+    public async Task PauseAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_isRunning || _isPaused)
+        {
+            _logger.LogWarning("Cannot pause: monitoring not running or already paused");
+            return;
+        }
+
+        _isPaused = true;
+        _stateManager.SetStatus(MonitoringStatus.Paused);
+        _logger.LogInformation("Paused monitoring service");
+    }
+
+    public async Task ResumeAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_isRunning || !_isPaused)
+        {
+            _logger.LogWarning("Cannot resume: monitoring not paused");
+            return;
+        }
+
+        _isPaused = false;
+        _stateManager.SetStatus(MonitoringStatus.Monitoring);
+        _logger.LogInformation("Resumed monitoring service");
+    }
+
+    private async Task MonitoringLoop(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (_isPaused)
+                {
+                    await Task.Delay(1000, cancellationToken);
+                    continue;
+                }
+
+                // Send test email
+                var sendResult = await _emailSender.SendTestEmailAsync(cancellationToken: cancellationToken);
+                _stateManager.RecordSentEmail(sendResult);
+
+                if (sendResult.Status == "sent")
+                {
+                    // Wait a bit before checking for received email
+                    await Task.Delay(2000, cancellationToken);
+
+                    // Check for received email
+                    var receiveResult = await _exchangeMonitor.CheckForReceivedEmailAsync(
+                        sendResult.MessageId,
+                        sendResult.Timestamp,
+                        cancellationToken);
+                    _stateManager.RecordReceivedEmail(receiveResult);
+                }
+
+                _logger.LogInformation($"Monitoring cycle completed. Next in {_settings.Monitoring.IntervalSeconds} seconds");
+
+                // Wait for the interval
+                await Task.Delay(_settings.Monitoring.IntervalSeconds * 1000, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Monitoring loop cancelled");
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in monitoring loop");
+                _stateManager.AddError(new MonitoringError
+                {
+                    Timestamp = DateTime.UtcNow,
+                    ErrorType = ex.GetType().Name,
+                    Message = ex.Message,
+                    Service = "MonitoringBackgroundService"
+                });
+
+                // Wait before retrying
+                await Task.Delay(5000, cancellationToken);
+            }
+        }
+    }
+}
