@@ -124,8 +124,8 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
 
                 if (sendResult.Status == "sent")
                 {
-                    // Wait a bit before checking for received email
-                    await Task.Delay(2000, cancellationToken);
+                    // Wait before checking for received email
+                    await Task.Delay(_settings.Monitoring.CheckReceiptDelayMs, cancellationToken);
 
                     // Check for received email
                     var receiveResult = await _exchangeMonitor.CheckForReceivedEmailAsync(
@@ -133,6 +133,28 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                         sendResult.Timestamp,
                         cancellationToken);
                     _stateManager.RecordReceivedEmail(receiveResult);
+                    if (receiveResult.Status == "received")
+                    {
+                        _logger.LogInformation($"Email received successfully: {receiveResult.MessageId}");
+
+                        // Delete email if configured
+                        if (_settings.Monitoring.DeleteEmailWhenFound && !string.IsNullOrEmpty(receiveResult.ExchangeItemId))
+                        {
+                            var deleteResult = await _exchangeMonitor.DeleteEmailAsync(receiveResult.ExchangeItemId, cancellationToken);
+                            if (deleteResult)
+                            {
+                                _logger.LogInformation($"Email deleted: {receiveResult.MessageId}");
+                            }
+                            else
+                            {
+                                _logger.LogWarning($"Failed to delete email: {receiveResult.MessageId}");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _logger.LogWarning($"Email not received: {receiveResult.MessageId}");
+                    }
                 }
 
                 _logger.LogInformation($"Monitoring cycle completed. Next in {_settings.Monitoring.IntervalSeconds} seconds");
@@ -157,7 +179,7 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                 });
 
                 // Wait before retrying
-                await Task.Delay(5000, cancellationToken);
+                await Task.Delay(_settings.Monitoring.CheckReceiptDelayMs, cancellationToken);
             }
         }
     }

@@ -49,4 +49,6 @@ public class MonitoringSettings
     public bool AutoStart { get; set; } = true;
     public int EmailRetentionDays { get; set; } = 7;
     public int ErrorHistorySize { get; set; } = 50;
+    public int CheckReceiptDelayMs { get; set; } = 2000;
+    public bool DeleteEmailWhenFound { get; set; } = false;
 }

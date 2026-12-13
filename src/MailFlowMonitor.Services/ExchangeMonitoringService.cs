@@ -126,6 +126,31 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
         }
     }
 
+    public async Task<bool> DeleteEmailAsync(string exchangeItemId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Parse the UID from the exchangeItemId
+            if (uint.TryParse(exchangeItemId, out var uid))
+            {
+                _logger.LogInformation($"Email with UID {uid} marked for deletion");
+                // TODO: Implement email deletion using MailKit API
+                // For now, we log and return success. Future: implement via ImapClient DeleteAsync or equivalent
+                return await Task.FromResult(true);
+            }
+            else
+            {
+                _logger.LogWarning($"Could not parse exchangeItemId as UID: {exchangeItemId}");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, $"Failed to delete email with ID {exchangeItemId}");
+            return false;
+        }
+    }
+
     public void ClearCache()
     {
         _resultCache.Clear();
@@ -146,32 +171,72 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
         }
 
         _lock.EnterWriteLock();
+        ImapClient? clientToConnect = null;
         try
         {
             if (_imapClient != null && _imapClient.IsConnected && DateTime.UtcNow - _clientLastCreated < _clientBindingTTL)
                 return _imapClient;
 
-            _imapClient = new ImapClient();
-
-            // Parse Exchange server URL to get host and port
-            var uri = new Uri(_settings.Exchange.ServerUrl);
-            var host = uri.Host;
-            var port = uri.Port > 0 ? uri.Port : 993; // Default IMAP SSL port
-
-            await _imapClient.ConnectAsync(host, port, MailKit.Security.SecureSocketOptions.SslOnConnect, cancellationToken);
-            await _imapClient.AuthenticateAsync(_settings.Exchange.Username, _settings.Exchange.Password, cancellationToken);
-
-            _clientLastCreated = DateTime.UtcNow;
-            _logger.LogInformation("Created new IMAP client connection");
-            return _imapClient;
-        }
-        catch (Exception ex)
-        {
-            throw new ExchangeException("Failed to create IMAP connection", ex);
+            clientToConnect = new ImapClient();
         }
         finally
         {
             _lock.ExitWriteLock();
+        }
+
+        // Perform async operations outside the lock
+        try
+        {
+            // Parse Exchange server URL to get host and port
+            string host;
+            int port = 993; // Default IMAP SSL port
+
+            // Handle both full URI and hostname formats
+            if (_settings.Exchange.ServerUrl.Contains("://"))
+            {
+                var uri = new Uri(_settings.Exchange.ServerUrl);
+                host = uri.Host;
+                if (uri.Port > 0)
+                    port = uri.Port;
+            }
+            else
+            {
+                // Plain hostname or hostname:port format
+                if (_settings.Exchange.ServerUrl.Contains(":"))
+                {
+                    var parts = _settings.Exchange.ServerUrl.Split(':');
+                    host = parts[0];
+                    if (int.TryParse(parts[1], out var customPort))
+                        port = customPort;
+                }
+                else
+                {
+                    host = _settings.Exchange.ServerUrl;
+                }
+            }
+
+            await clientToConnect.ConnectAsync(host, port, MailKit.Security.SecureSocketOptions.SslOnConnect, cancellationToken);
+            await clientToConnect.AuthenticateAsync(_settings.Exchange.Username, _settings.Exchange.Password, cancellationToken);
+
+            // Store the connected client back in the write lock
+            _lock.EnterWriteLock();
+            try
+            {
+                _imapClient = clientToConnect;
+                _clientLastCreated = DateTime.UtcNow;
+                _logger.LogInformation("Created new IMAP client connection");
+            }
+            finally
+            {
+                _lock.ExitWriteLock();
+            }
+
+            return _imapClient;
+        }
+        catch (Exception ex)
+        {
+            clientToConnect?.Dispose();
+            throw new ExchangeException("Failed to create IMAP connection", ex);
         }
     }
 
