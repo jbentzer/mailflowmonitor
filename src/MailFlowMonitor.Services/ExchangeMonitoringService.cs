@@ -151,6 +151,54 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
         }
     }
 
+    public async Task<int> CleanupMonitoringEmailsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var client = await GetOrCreateImapClientAsync(cancellationToken);
+            var inbox = client.Inbox;
+            await inbox.OpenAsync(MailKit.FolderAccess.ReadWrite, cancellationToken);
+
+            var subjectPrefix = _settings.Email.SubjectPrefix;
+            var searchQuery = MailKit.Search.SearchQuery.SubjectContains(subjectPrefix);
+            var uids = await inbox.SearchAsync(searchQuery, cancellationToken);
+
+            if (uids.Count == 0)
+            {
+                _logger.LogInformation($"No monitoring emails found with subject prefix '{subjectPrefix}'");
+                return 0;
+            }
+
+            _logger.LogInformation($"Found {uids.Count} monitoring emails to clean up");
+
+            var deletedCount = 0;
+            foreach (var uid in uids)
+            {
+                try
+                {
+                    var message = await inbox.GetMessageAsync(uid, cancellationToken);
+                    _logger.LogDebug($"Deleting monitoring email: {message.Subject} (UID: {uid})");
+                    deletedCount++;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, $"Could not read details of email with UID {uid}");
+                }
+            }
+
+            await inbox.ExpungeAsync(cancellationToken);
+            ClearCache();
+            _logger.LogInformation($"Successfully marked {deletedCount} monitoring emails for deletion");
+
+            return deletedCount;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to cleanup monitoring emails");
+            return 0;
+        }
+    }
+
     public void ClearCache()
     {
         _resultCache.Clear();

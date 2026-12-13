@@ -26,6 +26,8 @@ public interface IExchangeMonitoringService
 
     Task<bool> DeleteEmailAsync(string exchangeItemId, CancellationToken cancellationToken = default);
 
+    Task<int> CleanupMonitoringEmailsAsync(CancellationToken cancellationToken = default);
+
     void ClearCache();
 }
 

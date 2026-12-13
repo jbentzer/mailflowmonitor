@@ -155,17 +155,20 @@ public class MonitorController : ControllerBase
     private readonly IMonitoringService _monitoringService;
     private readonly IStateManager _stateManager;
     private readonly IEmailSenderService _emailSender;
+    private readonly IExchangeMonitoringService _exchangeMonitor;
     private readonly ILogger<MonitorController> _logger;
 
     public MonitorController(
         IMonitoringService monitoringService,
         IStateManager stateManager,
         IEmailSenderService emailSender,
+        IExchangeMonitoringService exchangeMonitor,
         ILogger<MonitorController> logger)
     {
         _monitoringService = monitoringService ?? throw new ArgumentNullException(nameof(monitoringService));
         _stateManager = stateManager ?? throw new ArgumentNullException(nameof(stateManager));
         _emailSender = emailSender ?? throw new ArgumentNullException(nameof(emailSender));
+        _exchangeMonitor = exchangeMonitor ?? throw new ArgumentNullException(nameof(exchangeMonitor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -283,6 +286,33 @@ public class MonitorController : ControllerBase
             return StatusCode(500, new
             {
                 error = "Failed to queue test email",
+                details = ex.Message
+            });
+        }
+    }
+
+    [HttpPost("cleanup")]
+    public async Task<IActionResult> CleanupMonitoringEmails(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Starting cleanup of monitoring emails");
+            var deletedCount = await _exchangeMonitor.CleanupMonitoringEmailsAsync(cancellationToken);
+
+            return Ok(new
+            {
+                status = "cleanup_completed",
+                message = $"Cleanup completed successfully",
+                emailsDeleted = deletedCount,
+                timestamp = DateTime.UtcNow
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to cleanup monitoring emails");
+            return StatusCode(500, new
+            {
+                error = "Failed to cleanup monitoring emails",
                 details = ex.Message
             });
         }
