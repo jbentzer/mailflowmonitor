@@ -1,0 +1,33 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dev
+WORKDIR /app
+
+# Install development tools
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy project files
+COPY ["global.json", "."]
+COPY ["nuget.config", "."]
+COPY ["src/MailFlowMonitor.Api/MailFlowMonitor.Api.csproj", "src/MailFlowMonitor.Api/"]
+COPY ["src/MailFlowMonitor.Services/MailFlowMonitor.Services.csproj", "src/MailFlowMonitor.Services/"]
+COPY ["src/MailFlowMonitor.Core/MailFlowMonitor.Core.csproj", "src/MailFlowMonitor.Core/"]
+
+# Restore dependencies
+RUN dotnet restore "src/MailFlowMonitor.Api/MailFlowMonitor.Api.csproj"
+
+# Copy rest of the code
+COPY . .
+
+WORKDIR "/app/src/MailFlowMonitor.Api"
+
+# Expose port
+EXPOSE 5000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=10s \
+    CMD curl -f http://localhost:5000/api/health || exit 1
+
+# Run with watch mode for development
+ENTRYPOINT ["dotnet", "watch", "run", "--project", "MailFlowMonitor.Api.csproj"]

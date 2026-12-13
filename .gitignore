@@ -55,5 +55,8 @@ Thumbs.db
 # Application logs
 logs/
 *.log
+
+# Application settings - private
 appsettings.*.json
 appsettings.Local.json
+docker-dev-run.sh
