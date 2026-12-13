@@ -38,6 +38,7 @@ public interface IStateManager
     void RecordReceivedEmail(EmailReceiveResult result);
     void AddError(MonitoringError error);
     void ClearErrors();
+    void RecordCycleCompletion(bool successful);
 }
 
 public interface IMonitoringService

@@ -62,6 +62,21 @@ public class StatusController : ControllerBase
             health = state.Status == MonitoringStatus.Monitoring ? "healthy" : "degraded"
         });
     }
+
+    [HttpGet("monitor/last-cycle")]
+    public IActionResult GetLastCycleStatus()
+    {
+        var state = _stateManager.GetCurrentState();
+
+        return Ok(new
+        {
+            successful = state.LastCycleSuccessful,
+            timestamp = state.LastCycleTime,
+            lastSentEmail = state.LastSentEmail,
+            lastReceivedEmail = state.LastReceivedEmail,
+            status = state.LastCycleSuccessful ? "success" : "failed"
+        });
+    }
 }
 
 [ApiController]

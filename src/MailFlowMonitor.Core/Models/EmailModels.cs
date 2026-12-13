@@ -46,6 +46,8 @@ public class MonitoringState
     public int TotalEmailsSent { get; set; }
     public int TotalEmailsReceived { get; set; }
     public DateTime LastCheckTime { get; set; }
+    public bool LastCycleSuccessful { get; set; }
+    public DateTime? LastCycleTime { get; set; }
 }
 
 public class MonitoringError

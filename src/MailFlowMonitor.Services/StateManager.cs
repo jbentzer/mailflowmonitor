@@ -52,7 +52,9 @@ public class StateManager : IStateManager
                 RecentErrors = new List<MonitoringError>(_state.RecentErrors),
                 TotalEmailsSent = _state.TotalEmailsSent,
                 TotalEmailsReceived = _state.TotalEmailsReceived,
-                LastCheckTime = _state.LastCheckTime
+                LastCheckTime = _state.LastCheckTime,
+                LastCycleSuccessful = _state.LastCycleSuccessful,
+                LastCycleTime = _state.LastCycleTime
             };
         }
         finally
@@ -130,6 +132,21 @@ public class StateManager : IStateManager
         {
             _state.RecentErrors.Clear();
             _logger.LogInformation("Error history cleared");
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    public void RecordCycleCompletion(bool successful)
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            _state.LastCycleSuccessful = successful;
+            _state.LastCycleTime = DateTime.UtcNow;
+            _logger.LogInformation($"Monitoring cycle completed: {(successful ? "SUCCESS" : "FAILED")}");
         }
         finally
         {

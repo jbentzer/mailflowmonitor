@@ -113,6 +113,7 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
             try
             {
                 var cycleStartTime = DateTime.UtcNow;
+                bool cycleSuccessful = false;
 
                 if (_isPaused)
                 {
@@ -152,7 +153,9 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                     }
 
                     _stateManager.RecordReceivedEmail(receiveResult);
-                    if (receiveResult.Status == "received")
+                    cycleSuccessful = receiveResult.Status == "received";
+
+                    if (cycleSuccessful)
                     {
                         _logger.LogInformation($"Email received successfully: {receiveResult.MessageId}");
 
@@ -175,6 +178,8 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                         _logger.LogWarning($"Email not received after {_settings.Monitoring.MaxRetryAttempts} attempts: {receiveResult.MessageId}");
                     }
                 }
+
+                _stateManager.RecordCycleCompletion(cycleSuccessful);
 
                 var elapsedMs = (DateTime.UtcNow - cycleStartTime).TotalMilliseconds;
                 var intervalMs = _settings.Monitoring.IntervalSeconds * 1000;
