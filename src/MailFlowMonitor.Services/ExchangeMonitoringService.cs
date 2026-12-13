@@ -130,19 +130,22 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
     {
         try
         {
-            // Parse the UID from the exchangeItemId
-            if (uint.TryParse(exchangeItemId, out var uid))
-            {
-                _logger.LogInformation($"Email with UID {uid} marked for deletion");
-                // TODO: Implement email deletion using MailKit API
-                // For now, we log and return success. Future: implement via ImapClient DeleteAsync or equivalent
-                return await Task.FromResult(true);
-            }
-            else
+            if (!uint.TryParse(exchangeItemId, out var uid))
             {
                 _logger.LogWarning($"Could not parse exchangeItemId as UID: {exchangeItemId}");
                 return false;
             }
+
+            var client = await GetOrCreateImapClientAsync(cancellationToken);
+            var inbox = client.Inbox;
+            await inbox.OpenAsync(MailKit.FolderAccess.ReadWrite, cancellationToken);
+
+            var uidsSet = new MailKit.UniqueIdSet { new MailKit.UniqueId(uid) };
+            await inbox.ExpungeAsync(uidsSet, cancellationToken);
+
+            _logger.LogInformation($"Email with UID {uid} deleted successfully");
+            ClearCache();
+            return true;
         }
         catch (Exception ex)
         {
@@ -189,7 +192,8 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
                 }
             }
 
-            await inbox.ExpungeAsync(cancellationToken);
+            var uidsSet = new MailKit.UniqueIdSet(emailsToDelete);
+            await inbox.ExpungeAsync(uidsSet, cancellationToken);
             ClearCache();
 
             var remainingEmails = allUids.Count - deletedCount;
