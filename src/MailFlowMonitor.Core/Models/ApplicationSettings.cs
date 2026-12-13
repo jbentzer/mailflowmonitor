@@ -53,4 +53,6 @@ public class MonitoringSettings
     public bool DeleteEmailWhenFound { get; set; } = false;
     public int MaxRetryAttempts { get; set; } = 3;
     public int RetryDelayMs { get; set; } = 1000;
+    public bool AutoCleanupEnabled { get; set; } = false;
+    public int CleanupIntervalHours { get; set; } = 24;
 }

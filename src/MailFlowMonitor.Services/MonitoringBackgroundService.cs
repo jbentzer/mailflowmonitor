@@ -15,6 +15,7 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
     private CancellationTokenSource? _monitoringCts;
     private bool _isRunning;
     private bool _isPaused;
+    private DateTime _lastCleanupTime = DateTime.MinValue;
 
     public MonitoringBackgroundService(
         ApplicationSettings settings,
@@ -180,6 +181,26 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                 }
 
                 _stateManager.RecordCycleCompletion(cycleSuccessful);
+
+                // Check if cleanup is due
+                if (_settings.Monitoring.AutoCleanupEnabled)
+                {
+                    var timeSinceLastCleanup = DateTime.UtcNow - _lastCleanupTime;
+                    if (timeSinceLastCleanup.TotalHours >= _settings.Monitoring.CleanupIntervalHours)
+                    {
+                        try
+                        {
+                            _logger.LogInformation("Starting automatic cleanup of monitoring emails");
+                            var deletedCount = await _exchangeMonitor.CleanupMonitoringEmailsAsync(cancellationToken);
+                            _lastCleanupTime = DateTime.UtcNow;
+                            _logger.LogInformation($"Automatic cleanup completed: {deletedCount} emails removed");
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex, "Automatic cleanup failed");
+                        }
+                    }
+                }
 
                 var elapsedMs = (DateTime.UtcNow - cycleStartTime).TotalMilliseconds;
                 var intervalMs = _settings.Monitoring.IntervalSeconds * 1000;
