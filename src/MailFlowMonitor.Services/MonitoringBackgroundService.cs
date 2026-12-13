@@ -127,11 +127,28 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                     // Wait before checking for received email
                     await Task.Delay(_settings.Monitoring.CheckReceiptDelayMs, cancellationToken);
 
-                    // Check for received email
-                    var receiveResult = await _exchangeMonitor.CheckForReceivedEmailAsync(
-                        sendResult.MessageId,
-                        sendResult.Timestamp,
-                        cancellationToken);
+                    // Check for received email with retries
+                    EmailReceiveResult receiveResult = new() { Status = "not_found" };
+                    for (int attempt = 0; attempt < _settings.Monitoring.MaxRetryAttempts; attempt++)
+                    {
+                        receiveResult = await _exchangeMonitor.CheckForReceivedEmailAsync(
+                            sendResult.MessageId,
+                            sendResult.Timestamp,
+                            cancellationToken);
+
+                        if (receiveResult.Status == "received")
+                        {
+                            _logger.LogInformation($"Email found on attempt {attempt + 1}: {receiveResult.MessageId}");
+                            break;
+                        }
+
+                        if (attempt < _settings.Monitoring.MaxRetryAttempts - 1)
+                        {
+                            _logger.LogDebug($"Email not found on attempt {attempt + 1}, retrying in {_settings.Monitoring.RetryDelayMs}ms");
+                            await Task.Delay(_settings.Monitoring.RetryDelayMs, cancellationToken);
+                        }
+                    }
+
                     _stateManager.RecordReceivedEmail(receiveResult);
                     if (receiveResult.Status == "received")
                     {
@@ -153,7 +170,7 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                     }
                     else
                     {
-                        _logger.LogWarning($"Email not received: {receiveResult.MessageId}");
+                        _logger.LogWarning($"Email not received after {_settings.Monitoring.MaxRetryAttempts} attempts: {receiveResult.MessageId}");
                     }
                 }
 

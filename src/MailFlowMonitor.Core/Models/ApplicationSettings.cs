@@ -51,4 +51,6 @@ public class MonitoringSettings
     public int ErrorHistorySize { get; set; } = 50;
     public int CheckReceiptDelayMs { get; set; } = 2000;
     public bool DeleteEmailWhenFound { get; set; } = false;
+    public int MaxRetryAttempts { get; set; } = 3;
+    public int RetryDelayMs { get; set; } = 1000;
 }
