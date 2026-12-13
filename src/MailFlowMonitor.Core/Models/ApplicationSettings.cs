@@ -55,4 +55,5 @@ public class MonitoringSettings
     public int RetryDelayMs { get; set; } = 1000;
     public bool AutoCleanupEnabled { get; set; } = false;
     public int CleanupIntervalHours { get; set; } = 24;
+    public int MaxEmailsPerCleanup { get; set; } = 100;
 }

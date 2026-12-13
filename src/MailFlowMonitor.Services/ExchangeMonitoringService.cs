@@ -161,18 +161,21 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
 
             var subjectPrefix = _settings.Email.SubjectPrefix;
             var searchQuery = MailKit.Search.SearchQuery.SubjectContains(subjectPrefix);
-            var uids = await inbox.SearchAsync(searchQuery, cancellationToken);
+            var allUids = await inbox.SearchAsync(searchQuery, cancellationToken);
 
-            if (uids.Count == 0)
+            if (allUids.Count == 0)
             {
                 _logger.LogInformation($"No monitoring emails found with subject prefix '{subjectPrefix}'");
                 return 0;
             }
 
-            _logger.LogInformation($"Found {uids.Count} monitoring emails to clean up");
+            var maxEmails = _settings.Monitoring.MaxEmailsPerCleanup;
+            var emailsToDelete = allUids.Count > maxEmails ? allUids.Take(maxEmails).ToList() : allUids.ToList();
+
+            _logger.LogInformation($"Found {allUids.Count} monitoring emails, deleting {emailsToDelete.Count} (max: {maxEmails})");
 
             var deletedCount = 0;
-            foreach (var uid in uids)
+            foreach (var uid in emailsToDelete)
             {
                 try
                 {
@@ -188,7 +191,16 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
 
             await inbox.ExpungeAsync(cancellationToken);
             ClearCache();
-            _logger.LogInformation($"Successfully marked {deletedCount} monitoring emails for deletion");
+
+            var remainingEmails = allUids.Count - deletedCount;
+            if (remainingEmails > 0)
+            {
+                _logger.LogInformation($"Cleanup completed: {deletedCount} emails deleted, {remainingEmails} remaining (will cleanup in next cycle)");
+            }
+            else
+            {
+                _logger.LogInformation($"Cleanup completed: {deletedCount} emails deleted, all monitoring emails removed");
+            }
 
             return deletedCount;
         }
