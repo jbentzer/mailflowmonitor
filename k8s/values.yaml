@@ -1,0 +1,128 @@
+# Default values for mailflowmonitor
+replicaCount: 1
+
+image:
+  repository: janben/mailflowmonitor
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: false
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: mailflowmonitor.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+# Application Configuration
+config:
+  applicationName: "MailFlowMonitor"
+  applicationVersion: "1.0.0"
+  logging:
+    logLevel: "Information"
+
+# SMTP Configuration
+smtp:
+  server: "smtp.company.com"
+  port: 587
+  username: ""
+  password: ""
+  enableTls: true
+  timeoutSeconds: 30
+
+# Email Configuration
+email:
+  sender: "monitor@company.com"
+  recipient: "testbox@company.com"
+  subjectPrefix: "MailFlowMonitor-Test"
+  bodyTemplate: "Test email from MailFlowMonitor - {timestamp}"
+
+# Exchange/IMAP Configuration
+exchange:
+  serverUrl: "imap.company.com"
+  username: ""
+  password: ""
+  mailboxEmail: "testbox@company.com"
+  domain: "company.com"
+  timeoutSeconds: 30
+  useAutodiscover: false
+  exchangeVersion: "Exchange2019"
+  authenticationMethod: "Basic"
+  verifyCertificate: true
+
+# Monitoring Configuration
+monitoring:
+  intervalSeconds: 300
+  autoStart: true
+  emailRetentionDays: 7
+  errorHistorySize: 50
+  checkReceiptDelayMs: 2000
+  deleteEmailWhenFound: false
+  maxRetryAttempts: 3
+  retryDelayMs: 1000
+  autoCleanupEnabled: false
+  cleanupIntervalHours: 24
+  maxEmailsPerCleanup: 100
+  allowFullExpungeFallback: false
+
+# API Authentication
+authentication:
+  apiKey: "change-me-in-production"
+
+# Secrets - should be provided at deploy time
+secrets:
+  smtpPassword: ""
+  exchangePassword: ""
+  apiKey: ""

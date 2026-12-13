@@ -1,0 +1,151 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mailflowmonitor.fullname" . }}
+  labels:
+    {{- include "mailflowmonitor.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mailflowmonitor.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "mailflowmonitor.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "mailflowmonitor.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: {{ .Chart.Name }}
+        securityContext:
+          {{- toYaml .Values.securityContext | nindent 12 }}
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        ports:
+        - name: http
+          containerPort: 5000
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        env:
+        - name: ASPNETCORE_URLS
+          value: "http://+:5000"
+        - name: ASPNETCORE_ENVIRONMENT
+          value: "Production"
+        - name: ApplicationSettings__ApplicationName
+          value: {{ .Values.config.applicationName | quote }}
+        - name: ApplicationSettings__ApplicationVersion
+          value: {{ .Values.config.applicationVersion | quote }}
+        - name: ApplicationSettings__Smtp__Server
+          value: {{ .Values.smtp.server | quote }}
+        - name: ApplicationSettings__Smtp__Port
+          value: {{ .Values.smtp.port | quote }}
+        - name: ApplicationSettings__Smtp__Username
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mailflowmonitor.fullname" . }}
+              key: smtp-username
+        - name: ApplicationSettings__Smtp__Password
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mailflowmonitor.fullname" . }}
+              key: smtp-password
+        - name: ApplicationSettings__Smtp__EnableTls
+          value: {{ .Values.smtp.enableTls | quote }}
+        - name: ApplicationSettings__Smtp__TimeoutSeconds
+          value: {{ .Values.smtp.timeoutSeconds | quote }}
+        - name: ApplicationSettings__Email__Sender
+          value: {{ .Values.email.sender | quote }}
+        - name: ApplicationSettings__Email__Recipient
+          value: {{ .Values.email.recipient | quote }}
+        - name: ApplicationSettings__Email__SubjectPrefix
+          value: {{ .Values.email.subjectPrefix | quote }}
+        - name: ApplicationSettings__Email__BodyTemplate
+          value: {{ .Values.email.bodyTemplate | quote }}
+        - name: ApplicationSettings__Exchange__ServerUrl
+          value: {{ .Values.exchange.serverUrl | quote }}
+        - name: ApplicationSettings__Exchange__Username
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mailflowmonitor.fullname" . }}
+              key: exchange-username
+        - name: ApplicationSettings__Exchange__Password
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mailflowmonitor.fullname" . }}
+              key: exchange-password
+        - name: ApplicationSettings__Exchange__MailboxEmail
+          value: {{ .Values.exchange.mailboxEmail | quote }}
+        - name: ApplicationSettings__Exchange__Domain
+          value: {{ .Values.exchange.domain | quote }}
+        - name: ApplicationSettings__Exchange__TimeoutSeconds
+          value: {{ .Values.exchange.timeoutSeconds | quote }}
+        - name: ApplicationSettings__Exchange__VerifyCertificate
+          value: {{ .Values.exchange.verifyCertificate | quote }}
+        - name: ApplicationSettings__Monitoring__IntervalSeconds
+          value: {{ .Values.monitoring.intervalSeconds | quote }}
+        - name: ApplicationSettings__Monitoring__AutoStart
+          value: {{ .Values.monitoring.autoStart | quote }}
+        - name: ApplicationSettings__Monitoring__CheckReceiptDelayMs
+          value: {{ .Values.monitoring.checkReceiptDelayMs | quote }}
+        - name: ApplicationSettings__Monitoring__DeleteEmailWhenFound
+          value: {{ .Values.monitoring.deleteEmailWhenFound | quote }}
+        - name: ApplicationSettings__Monitoring__MaxRetryAttempts
+          value: {{ .Values.monitoring.maxRetryAttempts | quote }}
+        - name: ApplicationSettings__Monitoring__RetryDelayMs
+          value: {{ .Values.monitoring.retryDelayMs | quote }}
+        - name: ApplicationSettings__Monitoring__AutoCleanupEnabled
+          value: {{ .Values.monitoring.autoCleanupEnabled | quote }}
+        - name: ApplicationSettings__Monitoring__CleanupIntervalHours
+          value: {{ .Values.monitoring.cleanupIntervalHours | quote }}
+        - name: ApplicationSettings__Monitoring__MaxEmailsPerCleanup
+          value: {{ .Values.monitoring.maxEmailsPerCleanup | quote }}
+        - name: Authentication__ApiKey
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mailflowmonitor.fullname" . }}
+              key: api-key
+        - name: Logging__LogLevel__Default
+          value: {{ .Values.config.logging.logLevel | quote }}
+        resources:
+          {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

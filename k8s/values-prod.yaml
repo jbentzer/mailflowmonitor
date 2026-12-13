@@ -1,0 +1,60 @@
+# Production values for MailFlowMonitor
+# Usage: helm install mailflowmonitor ./mailflowmonitor -f k8s/values-prod.yaml
+
+replicaCount: 3
+
+image:
+  repository: janben/mailflowmonitor
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+service:
+  type: LoadBalancer
+  port: 80
+  targetPort: 5000
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  hosts:
+    - host: mailflowmonitor.company.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: mailflowmonitor-tls
+      hosts:
+        - mailflowmonitor.company.com
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+  requests:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+monitoring:
+  intervalSeconds: 300
+  autoStart: true
+  checkReceiptDelayMs: 2000
+  deleteEmailWhenFound: false
+  maxRetryAttempts: 3
+  autoCleanupEnabled: true
+  cleanupIntervalHours: 24
+  maxEmailsPerCleanup: 100
+
+# Credentials - use secrets for these in production
+secrets:
+  smtpPassword: ""  # Set via --set
+  exchangePassword: ""  # Set via --set
+  apiKey: ""  # Set via --set

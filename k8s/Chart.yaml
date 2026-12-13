@@ -1,0 +1,14 @@
+apiVersion: v2
+name: mailflowmonitor
+description: A Helm chart for MailFlowMonitor - Email monitoring and delivery testing application
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - email
+  - monitoring
+  - smtp
+  - exchange
+home: https://github.com/jbentzer/mailflowmonitor
+maintainers:
+  - name: Jan Bentzer
