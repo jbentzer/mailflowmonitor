@@ -56,4 +56,11 @@ public class MonitoringSettings
     public bool AutoCleanupEnabled { get; set; } = false;
     public int CleanupIntervalHours { get; set; } = 24;
     public int MaxEmailsPerCleanup { get; set; } = 100;
+
+    /// <summary>
+    /// When the IMAP server lacks UIDPLUS, deleting a single email can only be completed by
+    /// expunging every message flagged \Deleted in the inbox. If false (default), the email
+    /// is left flagged but not expunged.
+    /// </summary>
+    public bool AllowFullExpungeFallback { get; set; } = false;
 }

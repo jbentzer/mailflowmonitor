@@ -130,7 +130,7 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
     {
         try
         {
-            if (!uint.TryParse(exchangeItemId, out var uid))
+            if (!uint.TryParse(exchangeItemId, out var uidValue))
             {
                 _logger.LogWarning($"Could not parse exchangeItemId as UID: {exchangeItemId}");
                 return false;
@@ -140,18 +140,45 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
             var inbox = client.Inbox;
             await inbox.OpenAsync(MailKit.FolderAccess.ReadWrite, cancellationToken);
 
-            var uidsSet = new MailKit.UniqueIdSet { new MailKit.UniqueId(uid) };
-            await inbox.ExpungeAsync(uidsSet, cancellationToken);
+            _logger.LogDebug($"Attempting to delete email UID {uidValue}");
 
-            _logger.LogInformation($"Email with UID {uid} deleted successfully");
+            var uid = new MailKit.UniqueId(uidValue);
+            await inbox.StoreAsync(uid, new MailKit.StoreFlagsRequest(MailKit.StoreAction.Add, MailKit.MessageFlags.Deleted) { Silent = true }, cancellationToken);
+            var expunged = await ExpungeFlaggedAsync(client, inbox, new[] { uid }, cancellationToken);
+
             ClearCache();
-            return true;
+            return expunged;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, $"Failed to delete email with ID {exchangeItemId}");
+            _logger.LogError(ex, $"Failed to process deletion for email {exchangeItemId}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Expunges the given messages, which must already be flagged \Deleted. With UIDPLUS only
+    /// those messages are expunged. Without it, a plain expunge would purge every \Deleted
+    /// message in the inbox, so that happens only when AllowFullExpungeFallback is enabled.
+    /// Returns false if the messages were left flagged but not expunged.
+    /// </summary>
+    private async Task<bool> ExpungeFlaggedAsync(MailKit.Net.Imap.ImapClient client, MailKit.IMailFolder folder, IList<MailKit.UniqueId> uids, CancellationToken cancellationToken)
+    {
+        if (client.Capabilities.HasFlag(MailKit.Net.Imap.ImapCapabilities.UidPlus))
+        {
+            await folder.ExpungeAsync(uids, cancellationToken);
+            return true;
+        }
+
+        if (_settings.Monitoring.AllowFullExpungeFallback)
+        {
+            _logger.LogWarning($"Server lacks UIDPLUS; expunging all messages flagged as deleted to remove {uids.Count} email(s)");
+            await folder.ExpungeAsync(cancellationToken);
+            return true;
+        }
+
+        _logger.LogWarning($"Server lacks UIDPLUS and AllowFullExpungeFallback is disabled; {uids.Count} email(s) flagged as deleted but not expunged");
+        return false;
     }
 
     public async Task<int> CleanupMonitoringEmailsAsync(CancellationToken cancellationToken = default)
@@ -177,25 +204,18 @@ public class ExchangeMonitoringService : IExchangeMonitoringService
 
             _logger.LogInformation($"Found {allUids.Count} monitoring emails, deleting {emailsToDelete.Count} (max: {maxEmails})");
 
-            var deletedCount = 0;
-            foreach (var uid in emailsToDelete)
-            {
-                try
-                {
-                    var message = await inbox.GetMessageAsync(uid, cancellationToken);
-                    _logger.LogDebug($"Deleting monitoring email: {message.Subject} (UID: {uid})");
-                    deletedCount++;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, $"Could not read details of email with UID {uid}");
-                }
-            }
+            await inbox.StoreAsync(emailsToDelete, new MailKit.StoreFlagsRequest(MailKit.StoreAction.Add, MailKit.MessageFlags.Deleted) { Silent = true }, cancellationToken);
+            var expunged = await ExpungeFlaggedAsync(client, inbox, emailsToDelete, cancellationToken);
 
-            var uidsSet = new MailKit.UniqueIdSet(emailsToDelete);
-            await inbox.ExpungeAsync(uidsSet, cancellationToken);
             ClearCache();
 
+            if (!expunged)
+            {
+                _logger.LogWarning($"Cleanup flagged {emailsToDelete.Count} emails as deleted but did not expunge them");
+                return 0;
+            }
+
+            var deletedCount = emailsToDelete.Count;
             var remainingEmails = allUids.Count - deletedCount;
             if (remainingEmails > 0)
             {
