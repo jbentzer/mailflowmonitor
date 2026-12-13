@@ -2,11 +2,13 @@ namespace MailFlowMonitor.Api.Controllers;
 
 using MailFlowMonitor.Core.Interfaces;
 using MailFlowMonitor.Core.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
 [ApiController]
 [Route("api")]
+[Authorize]
 public class StatusController : ControllerBase
 {
     private readonly IStateManager _stateManager;
@@ -27,6 +29,7 @@ public class StatusController : ControllerBase
     }
 
     [HttpGet("health")]
+    [AllowAnonymous]
     public IActionResult GetHealth()
     {
         var state = _stateManager.GetCurrentState();
@@ -64,6 +67,7 @@ public class StatusController : ControllerBase
     }
 
     [HttpGet("monitor/last-cycle")]
+    [AllowAnonymous]
     public IActionResult GetLastCycleStatus()
     {
         var state = _stateManager.GetCurrentState();
@@ -81,6 +85,7 @@ public class StatusController : ControllerBase
 
 [ApiController]
 [Route("api/email")]
+[Authorize]
 public class EmailController : ControllerBase
 {
     private readonly IStateManager _stateManager;
@@ -144,6 +149,7 @@ public class EmailController : ControllerBase
 
 [ApiController]
 [Route("api/monitor")]
+[Authorize]
 public class MonitorController : ControllerBase
 {
     private readonly IMonitoringService _monitoringService;
