@@ -112,6 +112,8 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
         {
             try
             {
+                var cycleStartTime = DateTime.UtcNow;
+
                 if (_isPaused)
                 {
                     await Task.Delay(1000, cancellationToken);
@@ -174,10 +176,17 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
                     }
                 }
 
-                _logger.LogInformation($"Monitoring cycle completed. Next in {_settings.Monitoring.IntervalSeconds} seconds");
+                var elapsedMs = (DateTime.UtcNow - cycleStartTime).TotalMilliseconds;
+                var intervalMs = _settings.Monitoring.IntervalSeconds * 1000;
+                var remainingDelayMs = Math.Max(0, intervalMs - elapsedMs);
 
-                // Wait for the interval
-                await Task.Delay(_settings.Monitoring.IntervalSeconds * 1000, cancellationToken);
+                _logger.LogInformation($"Monitoring cycle completed in {elapsedMs:F0}ms. Waiting {remainingDelayMs:F0}ms before next cycle");
+
+                // Wait for the remaining interval
+                if (remainingDelayMs > 0)
+                {
+                    await Task.Delay((int)remainingDelayMs, cancellationToken);
+                }
             }
             catch (OperationCanceledException)
             {
