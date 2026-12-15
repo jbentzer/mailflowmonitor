@@ -12,7 +12,11 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
     private readonly IExchangeMonitoringService _exchangeMonitor;
     private readonly IStateManager _stateManager;
     private readonly ILogger<MonitoringBackgroundService> _logger;
+    // Cancelled when the host shuts down; every monitoring loop is linked to it,
+    // however it was started (AutoStart or the API).
+    private readonly CancellationTokenSource _shutdownCts = new();
     private CancellationTokenSource? _monitoringCts;
+    private Task? _monitoringTask;
     private bool _isRunning;
     private bool _isPaused;
     private DateTime _lastCleanupTime = DateTime.MinValue;
@@ -38,7 +42,7 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
     {
         if (_settings.Monitoring.AutoStart)
         {
-            await StartAsync(stoppingToken);
+            await StartMonitoringAsync();
         }
 
         while (!stoppingToken.IsCancellationRequested)
@@ -47,7 +51,39 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
         }
     }
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        // Host shutdown: stop the monitoring loop even if it was started via the API.
+        _shutdownCts.Cancel();
+
+        if (_monitoringTask is not null)
+        {
+            // Wait for the loop to finish, but no longer than the host allows.
+            await Task.WhenAny(_monitoringTask, Task.Delay(Timeout.Infinite, cancellationToken));
+        }
+
+        _isRunning = false;
+        _isPaused = false;
+        _stateManager.SetStatus(MonitoringStatus.Stopped);
+
+        await base.StopAsync(cancellationToken);
+    }
+
+    public override void Dispose()
+    {
+        _monitoringCts?.Dispose();
+        _shutdownCts.Dispose();
+        base.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Explicit implementations: BackgroundService already defines StartAsync/StopAsync
+    // for the host lifecycle, so the monitoring start/stop must not hide them.
+    Task IMonitoringService.StartAsync(CancellationToken cancellationToken) => StartMonitoringAsync();
+
+    Task IMonitoringService.StopAsync(CancellationToken cancellationToken) => StopMonitoringAsync(cancellationToken);
+
+    private async Task StartMonitoringAsync()
     {
         if (_isRunning)
         {
@@ -57,15 +93,19 @@ public class MonitoringBackgroundService : BackgroundService, IMonitoringService
 
         _isRunning = true;
         _isPaused = false;
-        _monitoringCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // Link to the service's shutdown token, not the caller's: the caller's token may be
+        // an HTTP request's, which must not bound the loop's lifetime.
+        _monitoringCts?.Dispose();
+        _monitoringCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
         _stateManager.SetStatus(MonitoringStatus.Monitoring);
 
         _logger.LogInformation("Starting monitoring service");
 
-        _ = Task.Run(() => MonitoringLoop(_monitoringCts.Token), _monitoringCts.Token);
+        var token = _monitoringCts.Token;
+        _monitoringTask = Task.Run(() => MonitoringLoop(token), token);
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken = default)
+    private async Task StopMonitoringAsync(CancellationToken cancellationToken)
     {
         if (!_isRunning)
         {
