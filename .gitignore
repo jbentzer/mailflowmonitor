@@ -60,3 +60,4 @@ logs/
 appsettings.*.json
 appsettings.Local.json
 docker-dev-run.sh
+docker-prod-run.sh
