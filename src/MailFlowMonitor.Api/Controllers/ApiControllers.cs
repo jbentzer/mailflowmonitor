@@ -76,8 +76,10 @@ public class StatusController : ControllerBase
         {
             successful = state.LastCycleSuccessful,
             timestamp = state.LastCycleTime,
-            lastSentEmail = state.LastSentEmail,
-            lastReceivedEmail = state.LastReceivedEmail,
+            lastSentEmailTimestamp = state.LastSentEmail?.Timestamp,
+            lastSentEmailId = state.LastSentEmail?.MessageId,
+            lastReceivedEmailTimestamp = state.LastReceivedEmail?.Timestamp,
+            lastReceivedEmailId = state.LastReceivedEmail?.MessageId,
             status = state.LastCycleSuccessful ? "success" : "failed"
         });
     }
